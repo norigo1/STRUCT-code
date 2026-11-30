@@ -21,7 +21,7 @@ authors:
     orcid: "https://orcid.org/0000-0002-4562-2538"
     affiliation: "Ghent University"
 version: "v0.1"
-url: "https://doi.org"
+url: "https://doi.org/10.5281/zenodo.24681676"
 preferred-citation:
   type: software
   title: "STRUCT-code"
@@ -46,6 +46,4 @@ preferred-citation:
   publisher:
     name: "Zenodo"
   version: "v0.1"
-  url: "https://doi.org"
-  # Placeholder DOI from the README: 10.5281/zenodo.XXXXXXX
-  # The release month is also a placeholder and is not specified here.
+  url: "https://doi.org/10.5281/zenodo.24681676"
