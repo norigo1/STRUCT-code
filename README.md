@@ -1,6 +1,6 @@
 # Harmonising forest structural metrics from LiDAR and passive optical instruments across scales (STRUCT) / STRUCT-code
 
-![DOI: pending](https://img.shields.io/badge/DOI-pending-lightgrey)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24681676-blue)](https://doi.org/10.5281/zenodo.24681676)
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)
 
 > **Brief summary:** The software presented here gives users a suite of tools to set-up radiative transfer simulations and process their outputs to retrieve forest structural metrics.
