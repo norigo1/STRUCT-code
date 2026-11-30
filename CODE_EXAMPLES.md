@@ -1,47 +1,22 @@
 # Code examples
 
-These examples are intended to be run from the repository root with the
-project's Python dependencies installed. Replace the example paths and
-coordinates with values from your data. The HELIOS examples only create scene
-and survey XML files; they do not launch simulations.
+These examples give a flavour of the simulation, analysis and 3D model processing
+that STRUCT-code allows.
 
-## Voxel leaf area from triangular facets
-
-For repeated voxel calculations, prepare the facets once. The default builds a
-spatial index that can reduce checks across many voxels. Alternatively, use
-`method="scan"` to check cached triangle bounds for each voxel. Both methods
-return the same LAI.
-The best choice depends on the scene; a very large triangle can make the index
-less selective. Preparation copies the facets, so prepare them again if the
-geometry changes.
-
-```python
-import numpy as np
-
-from geometrical_calculations import LAICalculations, PreparedFacets
-
-facets = np.array(
-    [[[-1.0, 0.5, 0.5], [2.0, 0.5, 0.5], [0.5, 2.0, 0.5]]]
-)
-prepared = PreparedFacets(facets)  # or PreparedFacets(facets, method="scan")
-calculator = LAICalculations()
-
-for xmin in (0.0, 1.0):
-    lai = calculator.voxel_lai_from_facets(
-        xmin, xmin + 1.0, 0.0, 1.0, 0.0, 1.0, prepared
-    )
-    print(f"Voxel at x={xmin}: LAI = {lai}")
-```
-
-For a single voxel, `voxel_lai_from_facets` also accepts the `facets` array
-directly. This builds a new index on each call, so reuse `prepared` for multiple
-voxels. Voxel minima are inclusive and maxima exclusive, so a facet lying
-exactly on a shared face is counted only in the voxel on the higher side.
+To run these examples you will need to have installed the [project dependences](./requirements.txt). 
+Replace the example paths and coordinates with values from your data. 
+The HELIOS examples only create scene and survey XML files; they do 
+not launch simulations.
 
 ## HELIOS scene and survey preparation
 
 ### Create a radius-limited scene around one scan position
 
+HELIOS++ does not allow cloning of individual scene elements (e.g. trees) and
+therefore large scenes can be too large to fit into the available memory. It is
+therefore desirable to cut the main scene into smaller chunks to run the
+simulation. The example here cuts the scene based on a fixed radius from a scan
+position (so effectively a cylinder around that position).
 This includes terrain and stems whose mesh centroids are within the requested
 radius. A matching leaf file is included when its filename replaces
 `_mesh.obj` with `_leaves.obj`.
@@ -138,6 +113,10 @@ as `[1, 3]`; names in the CSV must follow the `ScanPos###` format.
 
 ### Read vertical profiles from normalized Occpy grids
 
+In this example, vertical profiles are derived based on Occpy classification
+(hit, empty, occluded, or unobserved). The voxels covering a scene are classified
+by tracing the points in a point cloud to their scan position.
+
 The `.npy` files must already exist in `merged_voxgrids` under `out_dir`.
 `plot_dim` and `vox_dim` should match the grid used to produce them.
 
@@ -227,7 +206,7 @@ print("Weighted hinge PAI:", analysis.calculate_pai(weighted)["hinge"]["pai"])
 ```
 
 This small example uses one zenith bin, so it is intended to illustrate pulse
-counting and return weighting—not to compare all PAI estimators. For a meaningful
+counting and return weighting, not to compare all PAI estimators. For a meaningful
 hinge-versus-linear comparison, use a scan with sufficient zenith-angle coverage.
 
 ### Run the complete workflow on HELIOS++ LAS and pulse outputs
@@ -276,6 +255,10 @@ insufficient zenith-angle coverage.
 
 ### Compare canopy-cover ground-area definitions
 
+Multiple options exist for the definition of crown cover in STRUCT-code, and
+these will have an impact on the canopy cover produced. This example demonstrates
+the difference between the three options.
+
 This example assumes scene mesh names such as `tree_1_leaves.obj` and
 `tree_1_mesh.obj`, stored in `leaves` and `wood` directories. Adapt the tree
 pattern and IDs to match the scene.
@@ -312,48 +295,17 @@ for ground_method in ("max_extent", "convexhull", "can_outline"):
 canopy components, the method may fall back to a convex hull and issue a
 warning.
 
-### Compare LAI and PAI, clipping, and height profiles
-
-The bounds below are illustrative. Choose XY bounds that match the plot or
-sub-area you want to measure. By default, scene asset paths must contain
-`"leaves"` and `"wood"` for the two area categories; pass custom identifiers to
-`CalculateVegAreaIndex` if your paths use different names.
-
-```python
-from cc_lai_alteration import CalculateVegAreaIndex
-
-scene_path = "data/example_plot/scene.xml"
-bounds = (0.0, 20.0, 0.0, 10.0)
-calculator = CalculateVegAreaIndex(scene_path)
-
-for method in ("centroid", "clip"):
-    leaf_area, ground_area, _ = calculator.calculate_leaf_area_index(
-        *bounds,
-        method=method,
-    )
-    plant_area, _, _ = calculator.calculate_plant_area_index(
-        *bounds,
-        method=method,
-    )
-    print(
-        f"{method}: LAI={leaf_area / ground_area:.3f}, "
-        f"PAI={plant_area / ground_area:.3f}"
-    )
-
-lai_profile = calculator.calculate_leaf_area_index_profile(
-    *bounds,
-    height_bins=10,
-    height_range=(0.0, 20.0),
-)
-print("Height-center / LAI-contribution rows:\n", lai_profile)
-```
-
-`"clip"` clips triangle faces to box bounds; `"centroid"` assigns each whole
-face by its centroid. The profile contains height-band centers and LAI
-contributions; the explicit `height_range` must contain all included face
-heights and should be the same when comparing scenes.
-
 ### Reduce LAI and verify the generated scene
+
+A big application of STRUCT-code is to be able to change 3D models to correspond
+with other parameters. The main parameters targetted so far are leaf area index
+and canopy cover. We've already seen how canopy cover is calculated in the example
+above. 
+
+This example calculates the existing LAI of the model and reduces that to a specific
+target LAI, then writing the scene to a separate set of files. Note that this can
+only reduce leaves. Therefore it is recommended that the original scene is made with
+the largest amount of leaves you are interested in and then reduced here.
 
 Run this on a working copy of the scene and meshes: generated leaf PLY files are
 written alongside the original leaf meshes. Set `target_lai` to a value below
@@ -388,9 +340,11 @@ requested target.
 
 ## Building an Eradiate canopy
 
+The previous examples have focused on the Lidar component. Here Eradiate is
+brought in to handle optical sensors (e.g. cameras, satellites, etc.).
+
 The following examples use `build_canopy.py`. Set `ERADIATE_PROJECT_DIR` before
-importing that module. The examples below do this in Python and use a trailing
-separator so that mesh paths can be reconstructed when reading the JSON.
+importing that module.
 
 ### Combine tree meshes and leaf and wood spectra
 
@@ -490,8 +444,7 @@ print("Wrote scene settings to", config_dir)
 ```
 
 `override_name_change=True` keeps the supplied filenames rather than adding
-parameter suffixes. These snippets prepare inputs; they do not run or validate
-an Eradiate experiment.
+parameter suffixes.
 
 ### Convert a GeoTIFF elevation raster to a terrain mesh
 
@@ -519,42 +472,35 @@ applied. This example creates a mesh but does not add it to the canopy above.
 
 ## Running a prepared Eradiate scene
 
-The commands below illustrate the current runner interface, but **are not yet
-verified end to end**. In the current implementation the requested result
-filename is ignored, and the single-dataset result branch references
-attributes that are not initialized by `RunSimulations`. A simulation reaching
-that branch will fail when saving. Correct these issues and validate against
-your Eradiate inputs before using these commands for production runs.
+The commands below run a simulation using the five prepared JSON inputs.
 
 ### Run a scene from the command line
 
-From the repository root, with the Eradiate environment activated and the five
-JSON files prepared:
-
 ```bash
-project="$(cd data/example_plot && pwd)/"
+project="$(cd data/example_plot && pwd)"
 python run_simulation.py \
     "$project/config/canopy.json" \
     "$project/config/background.json" \
     "$project/config/atmosphere.json" \
     "$project/config/illumination.json" \
     "$project/config/measure.json" \
-    requested_result.nc \
-    "$project"
+    "$project" \
+    --results_dir "$project/results"
 ```
 
-The trailing slash on `project` is currently needed when JSON mesh paths are
-decoded. Despite the `requested_result.nc` argument, the runner currently
-generates the output name from the input basenames. For these inputs it would
-use `canopy__illumination__background__atmosphere__measure.nc` in the working
-directory, if the simulation reaches the output-writing step successfully.
-Use unique input names and a dedicated working directory to avoid collisions.
+The runner generates the output name from the input basenames. For these inputs
+it writes `canopy__illumination__background__atmosphere__measure.nc` in the
+results directory. The optional `--results_dir` defaults to the current
+working directory. Use unique input names to avoid overwriting previous simulations.
+
+The naming of the individual files here is a great example of how using non-specific 
+filenames will lead to generic and non-specific output filenames where it is difficult 
+to know, without file introspection, what the simulation parameters were.
 
 ### Submit the same scene with SLURM
 
-Save the following as `run_example.slurm`, adjust the resources and environment
-activation to your cluster, and submit it from the repository root with
-`sbatch run_example.slurm`. Submission consumes cluster resources.
+You can save the following as `run_example.slurm`, adjust the resources and environment
+activation to your cluster, and submit it with `sbatch run_example.slurm`.
 
 ```bash
 #!/bin/bash
@@ -567,7 +513,7 @@ activation to your cluster, and submit it from the repository root with
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 # Activate the Eradiate environment here using your cluster's instructions.
-project="$(cd data/example_plot && pwd)/"
+project="$(cd data/example_plot && pwd)"
 
 python run_simulation.py \
     "$project/config/canopy.json" \
@@ -575,10 +521,6 @@ python run_simulation.py \
     "$project/config/atmosphere.json" \
     "$project/config/illumination.json" \
     "$project/config/measure.json" \
-    requested_result.nc \
-    "$project"
+    "$project" \
+    --results_dir "$project/results"
 ```
-
-The same runner limitations and generated output filename apply. This direct
-script avoids the current `slurm_output` helper, which passes the atmosphere
-and canopy arguments in the wrong order.
