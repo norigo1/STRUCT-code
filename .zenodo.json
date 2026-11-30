@@ -1,17 +1,7 @@
 {
     "title": "Harmonising forest structural metrics from LiDAR and passive optical instruments across scales",
     "version": "0.1",
-    "description": "The structure of forests changes in response to environmental factors and human intervention
-                    (Calders et al 2020). It also determines the productivity of the forest, with corresponding
-                    impacts on the mass, momentum and gas exchanges with the atmosphere (Beland et al., 2019). 
-                    As such, it is key that measurements of forest structure are accurate and fit-for-purpose to
-                    enable understanding of forest structural changes and their underlying causes, as well as 
-                    provide critical input into policy decisions related to nature-based solutions in the context
-                    of global change. Central to this is a measurement system capable of assessing these structural
-                    metrics at various scales such that each is consistent.
-                    The main aim of this software is to provide tools to assess the ability of multi-sensor approaches to
-                    measure forest structure and determine the consistency between these. This is both in the ability
-                    for a single measurement to be representative and for temporal changes to be discerned.",
+    "description": "The structure of forests changes in response to environmental factors and human intervention (Calders et al 2020). It also determines the productivity of the forest, with corresponding impacts on the mass, momentum and gas exchanges with the atmosphere (Beland et al., 2019). As such, it is key that measurements of forest structure are accurate and fit-for-purpose to enable understanding of forest structural changes and their underlying causes, as well as provide critical input into policy decisions related to nature-based solutions in the context of global change. Central to this is a measurement system capable of assessing these structural metrics at various scales such that each is consistent. The main aim of this software is to provide tools to assess the ability of multi-sensor approaches to measure forest structure and determine the consistency between these. This is both in the ability for a single measurement to be representative and for temporal changes to be discerned.",
     "creators": [
         {
             "name": "Origo, Niall",
