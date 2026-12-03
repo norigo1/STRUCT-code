@@ -286,7 +286,124 @@ class SceneConfigurationTests(unittest.TestCase):
         hemispherical = camera.hemispherical_camera(
             1, (1, 2), position, target, srf="response", idd="test"
         )
+        self.assertEqual(hemispherical["type"], "fisheye")
         self.assertEqual(hemispherical["fov"], 180 * bc.ureg.degrees)
+
+    def test_hemispherical_camera_is_a_fisheye_measure(self):
+        from eradiate.scenes.measure import FisheyeCameraMeasure, measure_factory
+
+        response = {"type": "multi_delta", "wavelengths": [550.0]}
+        spectral_response = bc.eradiate.spectral.DeltaSRF(wavelengths=[550.0])
+        for srf in (None, response, spectral_response):
+            with self.subTest(srf=srf):
+                measure = bc.Camera().hemispherical_camera(
+                    4,
+                    (8, 8),
+                    (0.0, -3.0, 4.0),
+                    (0.0, 0.0, 0.0),
+                    srf=srf,
+                    idd="camera.1",
+                )
+                camera = measure_factory.convert(measure)
+                self.assertIsInstance(camera, FisheyeCameraMeasure)
+                self.assertEqual(camera.id, "camera,1")
+                self.assertEqual(camera.film_resolution, (8, 8))
+                self.assertEqual(camera.fov, 180 * bc.ureg.degrees)
+                self.assertEqual(camera.projection_model, "equisolid")
+
+        auto_named = bc.Camera().hemispherical_camera(
+            4,
+            (8, 8),
+            (0.0, -3.0, 4.0),
+            (0.0, 0.0, 0.0),
+            srf=spectral_response,
+        )
+        self.assertIsInstance(measure_factory.convert(auto_named), FisheyeCameraMeasure)
+
+    def test_hemispherical_camera_writes_fisheye_json_and_restores_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "camera.json"
+            camera = bc.Camera(angle_units=bc.ureg.radians, out_json=str(path))
+            arguments = (
+                4,
+                (8, 8),
+                (0.0, -3.0, 4.0),
+                (0.0, 0.0, 0.0),
+            )
+            response = {"type": "multi_delta", "wavelengths": [550.0]}
+            measure = camera.hemispherical_camera(
+                *arguments, srf=response, idd="test", override_name_change=True
+            )
+            loaded = bc.JsonManipulation().read_json(path)
+            from eradiate.scenes.measure import FisheyeCameraMeasure, measure_factory
+
+            self.assertEqual(measure["type"], "fisheye")
+            self.assertEqual(loaded["type"], "fisheye")
+            self.assertEqual(loaded["srf"], response)
+            self.assertAlmostEqual(loaded["fov"].to(bc.ureg.radians).magnitude, np.pi)
+            self.assertIsInstance(measure_factory.convert(loaded), FisheyeCameraMeasure)
+            self.assertEqual(camera.out_json, str(path))
+            with self.assertRaises(IOError):
+                camera.hemispherical_camera(
+                    1.5, *arguments[1:], srf=response, idd="test"
+                )
+            self.assertEqual(camera.out_json, str(path))
+
+    def test_hemispherical_camera_custom_fisheye_settings_round_trip(self):
+        from eradiate.scenes.measure import measure_factory
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir) / "camera.json"
+            camera = bc.Camera(angle_units=bc.ureg.radians, out_json=str(path))
+            arguments = (4, (8, 8), (0.0, -3.0, 4.0), (0.0, 0.0, 0.0))
+            measure = camera.hemispherical_camera(
+                *arguments,
+                fov=np.pi / 2,
+                projection_model="polynomial",
+                lens_coefficients="0.5, 0.1",
+                image_circle_radius=3,
+                center_x=3,
+                center_y=4,
+                calibration_resolution=(8, 8),
+                override_name_change=True,
+            )
+            loaded = bc.JsonManipulation().read_json(path)
+            for result in (measure, loaded):
+                converted = measure_factory.convert(result)
+                self.assertAlmostEqual(
+                    converted.fov.to(bc.ureg.radians).magnitude, np.pi / 2
+                )
+                self.assertEqual(converted.projection_model, "polynomial")
+                self.assertEqual(converted.lens_coefficients, [0.5, 0.1])
+                self.assertEqual(converted.image_circle_radius, 3.0)
+                self.assertEqual(converted.center_x, 3.0)
+                self.assertEqual(converted.center_y, 4.0)
+                self.assertEqual(converted.calibration_resolution, (8, 8))
+
+            other = camera.hemispherical_camera(
+                *arguments, projection_model="equidistant", fov=np.pi / 2
+            )
+            self.assertNotEqual(measure["id"], other["id"])
+            self.assertEqual(
+                measure_factory.convert(other).projection_model, "equidistant"
+            )
+            named_file = next(pathlib.Path(temp_dir).glob("camera_*.json"))
+            self.assertEqual(
+                bc.JsonManipulation().read_json(named_file)["id"], other["id"]
+            )
+
+    def test_hemispherical_camera_rejects_invalid_fisheye_settings(self):
+        camera = bc.Camera()
+        arguments = (4, (8, 8), (0.0, -3.0, 4.0), (0.0, 0.0, 0.0))
+        invalid_options = (
+            {"projection_model": "invalid"},
+            {"projection_model": "polynomial"},
+            {"lens_coefficients": [0.5]},
+            {"calibration_resolution": (8, 4)},
+        )
+        for options in invalid_options:
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                camera.hemispherical_camera(*arguments, **options)
 
     def test_sentinel_all_bands_and_invalid_inputs_without_simulation(self):
         camera = bc.Camera()

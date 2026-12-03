@@ -295,6 +295,69 @@ for ground_method in ("max_extent", "convexhull", "can_outline"):
 canopy components, the method may fall back to a convex hull and issue a
 warning.
 
+### Calculate directional gap fraction for one tree
+
+The crown is the filled alpha shape of the tree's projected leaf and wood
+vertices on the viewing plane. Only projected vegetation inside that crown
+contributes to the vegetation area; material outside it is excluded. The alpha
+radius uses the mesh's distance units and affects the resulting boundary.
+
+```python
+from pathlib import Path
+
+from cc_lai_alteration import GapFraction
+from scene_io import SceneReader
+
+scene_path = Path("data/example_plot/scene.xml")
+reader = SceneReader(str(scene_path))
+vertices, faces = reader.read_tree(
+    [scene_path.parent / "leaves", scene_path.parent / "wood"],
+    "tree_1_*",
+)
+analysis = GapFraction(str(scene_path))
+
+for zenith, azimuth in ((0, 0), (45, 90), (80, 180)):
+    gap, vegetation_area, crown_area = analysis.calculate_gap_fraction(
+        vertices, faces, zenith, azimuth, alpha_radius=0.2
+    )
+    print(zenith, azimuth, gap, vegetation_area, crown_area)
+```
+
+The zenith and azimuth specify the viewing direction in degrees. A projection
+that produces no crown area raises an error rather than reporting zero gap.
+
+### Calculate directional gap fractions for every tree
+
+The separate runner processes whole trees in a queue, using one worker per
+tree. It reads referenced meshes named `tree_<number>_...` from `wood`,
+`snags`, or `leaves` directories, or with `_mesh`, `_stem`, `_wood`, `_leaf`,
+or `_leaves` in their names. Each tree must have one wood mesh and may have
+one leaf mesh; OBJ and ASCII PLY are supported. Tree mesh coordinates must
+already be Z-up: scene transformations are not applied, and transformed tree
+parts are rejected.
+
+```bash
+python run_tree_gap_fraction.py \
+  --scene data/example_plot/scene.xml \
+  --output-dir data/example_plot/gap_fraction \
+  --theta-min -90 --theta-max 90 --theta-step 10 \
+  --phi-min 0 --phi-max 360 --phi-step 10 \
+  --cores 4 --alpha 0.2
+```
+
+In this runner **theta is signed elevation**, not the zenith angle used by
+`GapFraction`: +90° is directly above, 0° horizontal, and -90° directly below.
+Azimuth phi follows the existing `GapFraction` convention. Both range endpoints
+are included, so each range must be evenly divisible by its spacing. Equivalent
+viewing directions, including phi 0° and 360°, are calculated once per tree.
+
+Each `tree_<number>_gap_fraction.csv` has theta values in rows and phi values in
+columns. The alpha value is the maximum alpha-shape triangle circumradius in
+mesh distance units. Existing result files are never overwritten. A failed tree
+is reported, no result file is written for it, and the command exits nonzero
+after the other queued trees finish; completed files remain in the output
+directory.
+
 ### Reduce LAI and verify the generated scene
 
 A big application of STRUCT-code is to be able to change 3D models to correspond
@@ -445,6 +508,47 @@ print("Wrote scene settings to", config_dir)
 
 `override_name_change=True` keeps the supplied filenames rather than adding
 parameter suffixes.
+
+For a hemispherical image, use `Camera.hemispherical_camera` instead. It
+creates an Eradiate fisheye measure, defaulting to a 180° field of view and an
+equisolid projection. The image is circular, with pixels outside the image circle
+marked invalid in the result. For an upward-looking camera, choose an `up`
+vector that is not parallel to its viewing direction:
+
+```python
+import os
+from pathlib import Path
+
+project = Path("data/example_plot").resolve()
+os.environ["ERADIATE_PROJECT_DIR"] = str(project) + os.sep
+
+from build_canopy import Camera
+
+config_dir = project / "config"
+config_dir.mkdir(parents=True, exist_ok=True)
+camera = Camera(out_json=str(config_dir / "hemispherical.json"))
+measure = camera.hemispherical_camera(
+    spp=16,
+    npix=(128, 128),
+    camloc=(0.0, 0.0, 1.5),
+    tarloc=(0.0, 0.0, 2.5),
+    up=(0.0, 1.0, 0.0),
+    srf={"type": "multi_delta", "wavelengths": [550.0]},
+    projection_model="equidistant",
+    idd="hemispherical_camera",
+    override_name_change=True,
+)
+```
+
+The optional `fov` uses the camera's angle units. `projection_model` also
+supports `"equisolid"`, `"stereographic"`, `"orthographic"`, and
+`"polynomial"`; the latter requires `lens_coefficients`, ordered by increasing
+power of the angle in radians. Set `image_circle_radius`, `center_x`, and
+`center_y` in pixels to describe a calibrated image circle.
+`calibration_resolution=(width, height)` specifies their pixel frame and
+defaults to `npix`; its aspect ratio must match the film's. If no ID is
+provided, non-default fisheye settings add a short hash to the generated ID and
+filename to distinguish configurations.
 
 ### Convert a GeoTIFF elevation raster to a terrain mesh
 

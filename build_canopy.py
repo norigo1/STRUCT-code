@@ -8,7 +8,7 @@
 
 import getpass
 import glob
-import inspect
+import hashlib
 import itertools
 import json
 import os
@@ -368,7 +368,9 @@ class Camera:
             self.check_var("idd", idd, [str])
 
         # sort out SRF
-        if type(srf) != type({}):
+        if srf is None or isinstance(srf, dict) or self.check_srf_type(srf):
+            srfi = srf
+        else:
             # account for if srf is a str or a path
             srfs = str(srf)
             if srfs[-3:] == ".nc":
@@ -379,9 +381,6 @@ class Camera:
                 elif type(srf) == pathlib.PosixPath:
                     srf = pathlib.PosixPath(srfs + ".nc")
                 srfi = {"category": "srf", "path": srf}
-        else:
-            srfi = srf
-
         # create measure dictionary
         measure = {
             "id": idd.replace(".", ","),
@@ -393,10 +392,11 @@ class Camera:
             "target": tuple(tarloc) * self.distance_units,
             "up": tuple(up),
             "far_clip": far_clip * self.distance_units,
-            "srf": srfi,
             "sampler": sampler,
             "rfilter": rfilter,
         }
+        if srfi is not None:
+            measure["srf"] = srfi
 
         if self.out_json:
             jm = JsonManipulation()
@@ -537,9 +537,16 @@ class Camera:
         far_clip=10000000,
         idd=None,
         override_name_change=False,
+        fov=None,
+        projection_model="equisolid",
+        lens_coefficients=None,
+        image_circle_radius=None,
+        center_x=None,
+        center_y=None,
+        calibration_resolution=None,
     ):
         """
-        Create a generic perspective camera
+        Create a fisheye camera, defaulting to a 180-degree equisolid projection.
 
         Parameters:
         -----------
@@ -573,7 +580,50 @@ class Camera:
         override_name_change : bool
                                Default is False, overrides the addition of the parameters
                                to the json filename, e.g. test.json -> test_<>_<>.json
+        fov                  : float or None
+                               Full field of view in the configured angle units.
+                               Defaults to 180 degrees.
+        projection_model     : str
+                               Eradiate fisheye projection model; defaults to
+                               "equisolid".
+        lens_coefficients    : float, sequence, str, or None
+                               Polynomial coefficients in ascending order, with
+                               angles in radians. Required for "polynomial".
+        image_circle_radius  : float or None
+                               Image circle radius in calibration pixels.
+        center_x, center_y   : float or None
+                               Optical centre coordinates in calibration pixels.
+        calibration_resolution : tuple of int or None
+                                 Width and height of the calibration pixel frame.
+                                 Defaults to npix; aspect ratios must match.
         """
+        from eradiate.scenes.measure import FisheyeCameraMeasure
+
+        default_fov = 180.0 if self.angle_units == ureg.degrees else np.pi
+        if fov is None:
+            fov = default_fov
+        self.check_var("fov", fov, [float])
+        self.check_tuple("npix", npix, 2, int)
+
+        fisheye = FisheyeCameraMeasure(
+            film_resolution=npix,
+            fov=fov * self.angle_units,
+            projection_model=projection_model,
+            lens_coefficients=lens_coefficients,
+            image_circle_radius=image_circle_radius,
+            center_x=center_x,
+            center_y=center_y,
+            calibration_resolution=calibration_resolution,
+        )
+        fisheye_options = {
+            "projection_model": fisheye.projection_model,
+            "lens_coefficients": fisheye.lens_coefficients,
+            "image_circle_radius": fisheye.image_circle_radius,
+            "center_x": fisheye.center_x,
+            "center_y": fisheye.center_y,
+            "calibration_resolution": fisheye.calibration_resolution,
+        }
+
         # ID creation or ID checking
         if idd == None:
             if srf is not None:
@@ -585,29 +635,39 @@ class Camera:
                 + f"{camloc[2]}_{tarloc[0]}-{tarloc[1]}-{tarloc[2]}_{srf_idd}_{sampler}_"
                 + f"{rfilter}_{up[0]}-{up[1]}-{up[2]}_{far_clip}"
             )
-
-        if self.angle_units == ureg.degrees:
-            fov = 180.0
-        else:
-            fov = np.pi
+            if fov != default_fov or any(
+                value != ("equisolid" if key == "projection_model" else None)
+                for key, value in fisheye_options.items()
+            ):
+                settings = {"fov": fov, **fisheye_options}
+                digest = hashlib.sha256(
+                    json.dumps(settings, sort_keys=True).encode()
+                ).hexdigest()[:12]
+                idd += f"_fisheye-{digest}"
 
         # need to unset and set the filename to avoid writing the file twice
         out_json = self.out_json
         self.out_json = None
-        measure = self.perspective_camera(
-            spp,
-            npix,
-            fov,
-            camloc,
-            tarloc,
-            srf,
-            sampler,
-            rfilter,
-            up,
-            far_clip,
-            idd.replace(".", ","),
+        try:
+            measure = self.perspective_camera(
+                spp,
+                npix,
+                fov,
+                camloc,
+                tarloc,
+                srf,
+                sampler,
+                rfilter,
+                up,
+                far_clip,
+                idd.replace(".", ","),
+            )
+        finally:
+            self.out_json = out_json
+        measure["type"] = "fisheye"
+        measure.update(
+            {key: value for key, value in fisheye_options.items() if value is not None}
         )
-        self.out_json = out_json
         if self.out_json:
             jm = JsonManipulation()
             oname = jm.change_json_fname(
@@ -812,7 +872,11 @@ class Camera:
         elif isinstance(srf, pathlib.Path):
             idd = split_fname(str(srf).split("/")[-1])[0]
         elif self.check_srf_type(srf):
-            idd = f"{srf.wmin.magnitude}-{srf.wmax.magnitude}"
+            if hasattr(srf, "wavelengths"):
+                wavelengths = srf.wavelengths.magnitude
+                idd = f"{np.min(wavelengths)}-{np.max(wavelengths)}"
+            else:
+                idd = f"{srf.wmin.magnitude}-{srf.wmax.magnitude}"
         elif isinstance(srf, dict):
             if len(srf["wavelengths"]) == 1:
                 idd = str(srf["wavelengths"])
@@ -825,13 +889,7 @@ class Camera:
         """
         Check what the srf eradiate spectral type is
         """
-        members = inspect.getmembers(eradiate.spectral)
-        isit = False
-        for member in members:
-            if isinstance(srf, member[1]):
-                isit = True
-
-        return isit
+        return isinstance(srf, eradiate.spectral.SpectralResponseFunction)
 
     @staticmethod
     def srf_path_solving():

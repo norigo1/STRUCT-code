@@ -358,6 +358,66 @@ class SceneMeshTests(unittest.TestCase):
         self.assertEqual(empty, 0)
         self.assertEqual(contour.shape, (0, 2))
 
+    @unittest.skipUnless(REAL_GEOMETRY_AVAILABLE, "requires Shapely and SciPy")
+    def test_gap_fraction_measures_area_on_viewing_plane(self):
+        gap = lai_module.GapFraction(str(self.scene_path))
+        faces = [[1, 2, 3], [2, 4, 3]]
+        for zenith, azimuth in ((0, 45), (60, 30), (90, 30)):
+            with self.subTest(zenith=zenith, azimuth=azimuth):
+                theta, phi = np.radians([zenith, azimuth])
+                along = np.array(
+                    [
+                        np.cos(theta) * np.cos(phi),
+                        np.cos(theta) * np.sin(phi),
+                        -np.sin(theta),
+                    ]
+                )
+                across = np.array([-np.sin(phi), np.cos(phi), 0])
+                vertices = np.array([[0, 0, 0], along, across, along + across])
+                result = gap.calculate_gap_fraction(
+                    vertices, faces, zenith, azimuth, alpha_radius=2
+                )
+                np.testing.assert_allclose(result, [0, 1, 1], atol=1e-12)
+
+    @unittest.skipUnless(REAL_GEOMETRY_AVAILABLE, "requires Shapely and SciPy")
+    def test_gap_fraction_excludes_vegetation_outside_all_crown_components(self):
+        gap = lai_module.GapFraction(str(self.scene_path))
+        vertices = np.array(
+            [
+                [0, 0, 0],
+                [0.2, 0, 0],
+                [0, 0.2, 0],
+                [3, 0, 0],
+                [3.2, 0, 0],
+                [3, 0.2, 0],
+            ]
+        )
+        faces = [[1, 2, 3], [4, 5, 6], [1, 4, 6]]
+        result = gap.calculate_gap_fraction(vertices, faces, 0, 0, alpha_radius=0.2)
+        np.testing.assert_allclose(result, [0, 0.04, 0.04], atol=1e-12)
+
+    @unittest.skipUnless(REAL_GEOMETRY_AVAILABLE, "requires Shapely and SciPy")
+    def test_gap_fraction_counts_gaps_inside_the_filled_crown(self):
+        gap = lai_module.GapFraction(str(self.scene_path))
+        vertices = np.array(
+            [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0.5, 0.5, 0]]
+        )
+        faces = [[1, 2, 5], [3, 4, 5]]
+        result = gap.calculate_gap_fraction(vertices, faces, 0, 0, alpha_radius=1)
+        np.testing.assert_allclose(result, [0.5, 0.5, 1], atol=1e-12)
+
+    @unittest.skipUnless(REAL_GEOMETRY_AVAILABLE, "requires Shapely and SciPy")
+    def test_gap_fraction_rejects_empty_crown(self):
+        gap = lai_module.GapFraction(str(self.scene_path))
+        with self.assertRaisesRegex(ValueError, "crown"):
+            gap.calculate_gap_fraction(
+                np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]),
+                [[1, 2, 3], [2, 4, 3]],
+                0,
+                0,
+                alpha_radius=0.1,
+            )
+
     def test_mesh_summary_skips_unrelated_meshes_and_reuses_total(self):
         """Create a small per-mesh summary and reopen only partially overlapping meshes."""
         other = self.root / "other_leaves.ply"

@@ -72,11 +72,11 @@ class GapFraction:
         self, vertices, faces, zenith, azimuth, alpha_radius=0.2
     ):
         """
-        Calculate the gap fraction of a vegetation object given its vertices and faces.
-        The gap fraction is calculated by projecting the vertices onto a plane defined
-        by the zenith and azimuth angles, calculating the crown area using the alpha shape,
-        along with the crown area considering only the reprojected triangles. The latter is
-        divided by the former to retrieve the gap fraction.
+        Calculate gap fraction on the plane normal to the viewing direction.
+
+        The crown is the filled alpha shape of the projected vertices. Projected
+        leaf and wood faces are intersected with this crown, so material outside
+        the crown does not contribute to the vegetation area.
 
         Parameters:
         -----------
@@ -97,39 +97,57 @@ class GapFraction:
                        Fraction of the filled crown area not covered by projected
                        vegetation faces.
         vegetation_area : float
-                          Area covered by the projected vegetation faces.
+                          Area covered by projected vegetation within the crown.
         crown_area : float
                      Crown area enclosed by the filled alpha shape.
         """
-        # Convert angles to radians
+        if not np.isfinite(zenith) or not np.isfinite(azimuth):
+            raise ValueError("zenith and azimuth must be finite")
+        if not np.isfinite(alpha_radius) or alpha_radius <= 0:
+            raise ValueError("alpha_radius must be finite and positive")
+        vertices = np.asarray(vertices, dtype=float)
+        faces = np.asarray(faces)
+        if (
+            vertices.ndim != 2
+            or vertices.shape[1] != 3
+            or not np.isfinite(vertices).all()
+        ):
+            raise ValueError("vertices must be finite XYZ coordinates")
+        if (
+            faces.ndim != 2
+            or faces.shape[1] != 3
+            or not np.issubdtype(faces.dtype, np.integer)
+            or len(faces) == 0
+            or np.any(faces < 1)
+            or np.any(faces > len(vertices))
+        ):
+            raise ValueError("faces must contain valid one-based triangle indices")
+
         zenith_rad = np.radians(zenith)
         azimuth_rad = np.radians(azimuth)
-
-        # Calculate normal vector from zenith and azimuth angles
-        normal = np.array(
+        along = np.array(
             [
-                np.sin(zenith_rad) * np.cos(azimuth_rad),
-                np.sin(zenith_rad) * np.sin(azimuth_rad),
-                np.cos(zenith_rad),
+                np.cos(zenith_rad) * np.cos(azimuth_rad),
+                np.cos(zenith_rad) * np.sin(azimuth_rad),
+                -np.sin(zenith_rad),
             ]
         )
+        across = np.array([-np.sin(azimuth_rad), np.cos(azimuth_rad), 0.0])
+        centered = vertices - np.mean(vertices, axis=0)
+        projected_vertices = np.column_stack((centered @ along, centered @ across))
 
-        # Reproject vertices onto plane defined by normal vector
-        projected_vertices = self.reproject_vertices(
-            vertices, np.mean(vertices, axis=0), normal
-        )
-
-        # Calculate alpha shape of projected points
         cc = CanopyCover(self.scene)
-
-        # Calculate area of alpha shape and bounding box
-        fg_area = cc.calculate_crown_area_fill_gaps(
-            projected_vertices, faces, alpha_radius=alpha_radius
-        )[0]
-        wg_area = cc.calculate_crown_area_with_gaps(projected_vertices, faces)[0]
-
-        # Calculate gap fraction
-        gap_fraction = 1 - (wg_area / fg_area) if fg_area > 0 else 0.0
+        points = np.unique(projected_vertices[np.unique(faces) - 1], axis=0)
+        if len(points) < 3:
+            raise ValueError("Cannot calculate a crown from fewer than three points")
+        shape = cc.calculate_alpha_shape(points, alpha_radius)
+        crown = shapely.union_all(cc._filled_alpha_polygons(shape))
+        fg_area = crown.area
+        if fg_area <= 0:
+            raise ValueError("The projected alpha shape has no crown area")
+        _, vegetation = cc.calculate_crown_area_with_gaps(projected_vertices, faces)
+        wg_area = vegetation.intersection(crown).area
+        gap_fraction = 1 - wg_area / fg_area
 
         return gap_fraction, wg_area, fg_area
 
@@ -375,16 +393,24 @@ class CanopyCover:
         except Exception:
             return 0.0, np.empty((0, 2))
 
-        polygons = list(shape.geoms) if hasattr(shape, "geoms") else [shape]
-        polygons = [p for p in polygons if p.geom_type == "Polygon" and not p.is_empty]
+        polygons = self._filled_alpha_polygons(shape)
         if not polygons:
             return 0.0, np.empty((0, 2))
 
         # fill holes: area of the exterior rings only
-        crown_area = sum(Polygon(p.exterior).area for p in polygons)
-        largest = max(polygons, key=lambda p: Polygon(p.exterior).area)
+        crown_area = sum(p.area for p in polygons)
+        largest = max(polygons, key=lambda p: p.area)
         contour = np.asarray(largest.exterior.coords)  # [:-1]
         return crown_area, contour
+
+    @staticmethod
+    def _filled_alpha_polygons(shape):
+        polygons = list(shape.geoms) if hasattr(shape, "geoms") else [shape]
+        return [
+            Polygon(p.exterior)
+            for p in polygons
+            if p.geom_type == "Polygon" and not p.is_empty
+        ]
 
     def calculate_crown_area_with_gaps(self, vertices, faces):
         """
